@@ -10,6 +10,11 @@ Self-hosted infrastructure on a single Mac mini: Docker stacks behind a Caddy re
 
 ## Architecture
 
+<p align="center"><img src="docs/architecture.png" alt="Homelab architecture: clients, Cloudflare Tunnel and WireGuard entry points, Caddy reverse proxy and services in Docker on a Mac mini, native backups and monitoring" width="100%"></p>
+
+<details>
+<summary>Text version</summary>
+
 ```
                          Internet
                             |
@@ -43,6 +48,8 @@ Self-hosted infrastructure on a single Mac mini: Docker stacks behind a Caddy re
  |    homelab-mcp      read-only MCP server for an AI agent             |
  +----------------------------------------------------------------------+
 ```
+
+</details>
 
 ## Services
 
