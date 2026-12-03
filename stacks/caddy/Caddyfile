@@ -1,0 +1,165 @@
+# Wildcard certificate via DNS-01: no inbound 80/443 from the internet is needed, and only
+# *.home.example.com shows up in certificate transparency logs.
+# These names resolve to the Mac mini (192.168.1.10) only through Pi-hole (LAN + VPN).
+# The DNS provider plugin is swappable (see Dockerfile); the token comes from .env.
+*.home.example.com {
+	tls {
+		dns cloudflare {env.DNS_PROVIDER_TOKEN}
+		resolvers 1.1.1.1
+	}
+
+	@vault host vault.home.example.com
+	handle @vault {
+		reverse_proxy vaultwarden:80
+	}
+
+	@vpn host vpn.home.example.com
+	handle @vpn {
+		reverse_proxy wg-easy:51821
+	}
+
+	@docs host docs.home.example.com
+	handle @docs {
+		request_body {
+			max_size 200MB
+		}
+		# Only the frontend main.js goes through paperless-sharefix, which rewrites the
+		# "copy share link" button to the public host (docs.example.net).
+		# If sharefix is down, the same file is served unchanged by paperless directly.
+		@paperlessMain path_regexp ^/static/frontend/[A-Za-z-]+/main\.js$
+		handle @paperlessMain {
+			reverse_proxy paperless-sharefix:8080 paperless:8000 {
+				lb_policy first
+				lb_try_duration 3s
+				fail_duration 30s
+			}
+		}
+		handle {
+			reverse_proxy paperless:8000
+		}
+	}
+
+	@obsidian host obsidian.home.example.com
+	handle @obsidian {
+		# CouchDB backing Obsidian LiveSync; vault attachments can be large
+		request_body {
+			max_size 4GB
+		}
+		reverse_proxy obsidian-couchdb:5984
+	}
+
+	@backup host backup.home.example.com
+	handle @backup {
+		# Backrest runs natively on the Mac (LaunchAgent), bound to 127.0.0.1
+		reverse_proxy host.docker.internal:9898
+	}
+
+	@status host status.home.example.com
+	handle @status {
+		# Uptime Kuma runs natively on the Mac (LaunchAgent), bound to 127.0.0.1
+		reverse_proxy host.docker.internal:3001
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+# Public entrypoint for Cloudflare Tunnel (cloudflared -> caddy:8088; NOT published on the host).
+# Allowlist per host; anything not listed -> 404. Login, admin pages and everything else stay
+# LAN/VPN-only on *.home.example.com. Add a new host here only as an explicit allowlist.
+http://:8088 {
+	header {
+		X-Robots-Tag "noindex, nofollow"
+		Referrer-Policy no-referrer
+		-Server
+	}
+	request_body {
+		max_size 64KB
+	}
+
+	# status.example.net: ONLY the Uptime Kuma status page "main" (read-only, GET).
+	# Kuma admin, socket.io, other status pages, /metrics, push/badge API -> 404.
+	@statusHost host status.example.net
+	handle @statusHost {
+		@notGet not method GET HEAD
+		handle @notGet {
+			respond 404
+		}
+		handle /robots.txt {
+			respond "User-agent: *
+Disallow: /
+" 200
+		}
+		@root path /
+		handle @root {
+			redir * /status/main 302
+		}
+		@kumaPage path /status/main /status/main/ /api/status-page/main /api/status-page/heartbeat/main /api/status-page/main/manifest.json /api/status-page/main/incident-history /assets/* /icon.svg /icon.png /icon-192x192.png /icon-512x512.png /favicon.ico /apple-touch-icon.png /manifest.json
+		handle @kumaPage {
+			# Uptime Kuma runs natively on the Mac (127.0.0.1:3001)
+			reverse_proxy host.docker.internal:3001
+		}
+		handle {
+			respond 404
+		}
+	}
+
+	# docs.example.net: ONLY Paperless share links (/share/<slug>), GET. Paperless UI, API, login -> 404.
+	# Paperless shows the link as docs.home.example.com/share/<slug>; sharefix swaps the host for guests.
+	@docsHost host docs.example.net
+	handle @docsHost {
+		@share {
+			path_regexp ^/share/[A-Za-z0-9]{8,64}$
+			method GET HEAD
+		}
+		handle @share {
+			reverse_proxy paperless:8000 {
+				# Paperless ALLOWED_HOSTS comes from PAPERLESS_URL
+				header_up Host docs.home.example.com
+				header_up X-Forwarded-Proto https
+				header_down -Set-Cookie
+				# expired or unknown link: Paperless redirects to its login page -> plain message instead
+				@redirect status 3xx
+				handle_response @redirect {
+					respond "This link is invalid or has expired." 410
+				}
+			}
+		}
+		handle {
+			respond 404
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+# Cloudflare Tunnel + Access: full apps, reachable only by identities allowed in Cloudflare Access.
+# cloudflared -> caddy:8089 (NOT published on the host). cloudflared itself validates the Access JWT
+# (originRequest.access.required), so nothing reaches this listener without an Access login.
+# Do not mix this with the :8088 allowlist and do not add unrelated services here.
+http://:8089 {
+	header {
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+
+	# Example app (placeholder): replace with a real service on the proxy network.
+	@app host app.example.net
+	handle @app {
+		request_body {
+			max_size 30MB
+		}
+		reverse_proxy example-app:8080 {
+			# Secure cookies and login rate limiting need the real client IP
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}

@@ -1,0 +1,88 @@
+services:
+  broker:
+    image: docker.io/library/redis:7
+    container_name: paperless-redis
+    restart: unless-stopped
+    volumes:
+      - redis-data:/data
+
+  db:
+    image: docker.io/library/postgres:16
+    container_name: paperless-db
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_DB: paperless
+      POSTGRES_USER: paperless
+    volumes:
+      # named volume inside the Colima VM: Postgres on virtiofs is slow/fragile
+      - pg-data:/var/lib/postgresql/data
+
+  gotenberg:
+    image: docker.io/gotenberg/gotenberg:8
+    container_name: paperless-gotenberg
+    restart: unless-stopped
+    command: ["gotenberg", "--chromium-disable-javascript=true", "--chromium-allow-list=file:///tmp/.*"]
+
+  tika:
+    image: docker.io/apache/tika:latest
+    container_name: paperless-tika
+    restart: unless-stopped
+
+  webserver:
+    image: ghcr.io/paperless-ngx/paperless-ngx:latest
+    container_name: paperless
+    restart: unless-stopped
+    depends_on: [db, broker, gotenberg, tika]
+    env_file: .env
+    environment:
+      PAPERLESS_REDIS: redis://broker:6379
+      PAPERLESS_DBHOST: db
+      PAPERLESS_URL: https://docs.home.example.com
+      PAPERLESS_TIME_ZONE: UTC
+      PAPERLESS_OCR_LANGUAGE: eng
+      PAPERLESS_TIKA_ENABLED: 1
+      PAPERLESS_TIKA_ENDPOINT: http://tika:9998
+      PAPERLESS_TIKA_GOTENBERG_ENDPOINT: http://gotenberg:3000
+      # ~/Paperless is on virtiofs: inotify doesn't fire, so poll the consume dir
+      PAPERLESS_CONSUMER_POLLING_INTERVAL: 10
+      PAPERLESS_CONSUMER_RECURSIVE: "true"
+      PAPERLESS_CONSUMER_SUBDIRS_AS_TAGS: "true"
+      PAPERLESS_FILENAME_FORMAT: "{{ created_year }}/{{ correspondent }}/{{ title }}"
+      PAPERLESS_TASK_WORKERS: 1
+      PAPERLESS_THREADS_PER_WORKER: 2
+      USERMAP_UID: 501
+      USERMAP_GID: 20
+    volumes:
+      - data:/usr/src/paperless/data
+      # originals + archive live on the Mac so they're visible and backed up
+      - ~/Paperless/media:/usr/src/paperless/media
+      - ~/Paperless/consume:/usr/src/paperless/consume
+      - ~/Paperless/export:/usr/src/paperless/export
+    ports:
+      # localhost only; HTTPS is served by Caddy (see ../caddy)
+      - "127.0.0.1:8010:8000"
+    networks: [default, proxy]
+
+  # Rewrites the "copy share link" button to the public host (https://docs.example.net/share/...)
+  # (frontend main.js only; see sharefix/nginx.conf and ../caddy/Caddyfile, docs site)
+  sharefix:
+    image: nginx:1.29-alpine
+    container_name: paperless-sharefix
+    restart: unless-stopped
+    depends_on: [webserver]
+    volumes:
+      - ./sharefix/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [proxy]
+    read_only: true
+    tmpfs: [/var/cache/nginx, /var/run, /tmp]
+    mem_limit: 64m
+
+volumes:
+  data:
+  pg-data:
+  redis-data:
+
+networks:
+  proxy:
+    external: true

@@ -1,0 +1,6 @@
+.env
+*.bak*
+data/
+backups/
+__pycache__/
+etc-pihole/

@@ -1,0 +1,26 @@
+services:
+  vaultwarden:
+    image: vaultwarden/server:latest
+    container_name: vaultwarden
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DOMAIN: https://vault.home.example.com
+      SIGNUPS_ALLOWED: "false"
+      INVITATIONS_ALLOWED: "true"
+      SHOW_PASSWORD_HINT: "false"
+      TZ: UTC
+    volumes:
+      # named volume inside the Colima VM: SQLite is safer there than on virtiofs
+      - vw-data:/data
+    ports:
+      # localhost only (admin/backup); HTTPS is served by Caddy (see ../caddy)
+      - "127.0.0.1:8222:80"
+    networks: [default, proxy]
+
+volumes:
+  vw-data:
+
+networks:
+  proxy:
+    external: true

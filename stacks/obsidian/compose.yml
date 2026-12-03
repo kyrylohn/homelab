@@ -1,0 +1,21 @@
+services:
+  couchdb:
+    image: docker.io/library/couchdb:3.4
+    container_name: obsidian-couchdb
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - 127.0.0.1:5984:5984
+    volumes:
+      # named volume inside the Colima VM: databases on virtiofs are slow/fragile
+      - data:/opt/couchdb/data
+      # directory mount (not single file): CouchDB also writes docker.ini here
+      - ./local.d:/opt/couchdb/etc/local.d
+    networks: [default, proxy]
+
+volumes:
+  data:
+
+networks:
+  proxy:
+    external: true

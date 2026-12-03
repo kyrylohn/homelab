@@ -1,0 +1,24 @@
+# Cloudflare Tunnel: public access without open router ports.
+# The tunnel is remotely managed (ingress config lives in Cloudflare, not here).
+# Published application routes (examples):
+#   status.example.net -> http://caddy:8088  public allowlist (read-only status page)
+#   docs.example.net   -> http://caddy:8088  public allowlist (Paperless share links only)
+#   app.example.net    -> http://caddy:8089  Cloudflare Access, originRequest.access.required
+# See ../caddy/Caddyfile. Never route Vaultwarden, Paperless UI, CouchDB or infra UIs here.
+# .env: TUNNEL_TOKEN=...  (chmod 600; keep the master copy in the password manager)
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.7
+    container_name: cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 run
+    env_file: .env
+    networks: [proxy]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+
+networks:
+  proxy:
+    external: true
